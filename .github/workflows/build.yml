@@ -1,0 +1,90 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Android platform files
+        run: |
+          flutter create --platforms=android --org com.haiyah.academy --project-name haiyah_academy .
+          rm -rf test
+
+      - name: Configure AndroidManifest and Kotlin version
+        run: |
+          python3 - << 'EOF'
+          import re
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          content = re.sub(
+              r'android:label="[^"]*"',
+              'android:label="أكاديمية الحائية"',
+              content,
+              count=1
+          )
+
+          tts_query = '''        <intent>
+              <action android:name="android.intent.action.TTS_SERVICE" />
+          </intent>'''
+
+          if "android.intent.action.TTS_SERVICE" not in content:
+              if "<queries>" in content:
+                  content = content.replace("<queries>", "<queries>\n" + tts_query, 1)
+              else:
+                  content = content.replace(
+                      "</manifest>",
+                      "    <queries>\n" + tts_query + "\n    </queries>\n</manifest>"
+                  )
+
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(content)
+
+          settings_path = "android/settings.gradle"
+          with open(settings_path, "r", encoding="utf-8") as f:
+              s_content = f.read()
+          s_content = re.sub(
+              r'id "org\.jetbrains\.kotlin\.android" version "[^"]+"',
+              'id "org.jetbrains.kotlin.android" version "1.9.24"',
+              s_content
+          )
+          with open(settings_path, "w", encoding="utf-8") as f:
+              f.write(s_content)
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze project
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: haiyah-academy-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
